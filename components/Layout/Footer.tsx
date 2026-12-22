@@ -1,40 +1,18 @@
-import React from "react";
-import { GitBranchIcon } from "lucide-react";
-import { Button } from "../ui/button";
 import Link from "next/link";
 
-const Footer: React.FC = () => {
-  return (
-    <footer className="bg-neutral-100 mt-8">
-      <div className="container mx-auto p-4 flex md:flex-row gap-2 justify-between items-center">
-        <div className="flex flex-col gap-1 text-xs text-gray-500">
-          <p>
-            &copy; {new Date().getFullYear()} Nest. All rights reserved.
-          </p>
-          <p>
-            Built with 🧡 by{" "}
-            <Link
-              href="https://sohamdutta.in"
-              target="_blank"
-              className="text-blue-500 hover:underline"
-              rel="noopener noreferrer"
-            >
-              Soham Dutta.
-            </Link>
-          </p>
-        </div>
-        <Button size={"sm"} variant="outline">
-          <Link
-            href="https://github.com/shm-dsgn/router-ranger"
-            target="_blank"
-            className="flex items-center gap-2 text-xs"
-          >
-            <GitBranchIcon className="h-4 w-4" /> View on GitHub
-          </Link>
-        </Button>
-      </div>
-    </footer>
-  );
-};
+const Footer: React.FC = () => (
+  <footer className="mt-8 border-t bg-white">
+    <div className="mx-auto flex w-full max-w-[1480px] flex-col gap-1 px-3 py-4 text-xs text-neutral-500 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+      <p>
+        Built with 🧡 by{" "}
+        <Link href="https://sohamdutta.in" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
+          Soham Dutta
+        </Link>
+        . Your floor plan never leaves your browser.
+      </p>
+      <p>&copy; {new Date().getFullYear()} Nest</p>
+    </div>
+  </footer>
+);
 
 export default Footer;
