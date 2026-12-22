@@ -1,23 +1,29 @@
 "use client";
 
-import { Suspense } from "react";
-import Footer from "@/components/Layout/Footer";
 import dynamic from "next/dynamic";
 import Header from "@/components/Layout/Header";
+import Footer from "@/components/Layout/Footer";
 
-// Use dynamic import with SSR disabled for Konva
-const WifiSimulator = dynamic(() => import("@/components/WifiSimulator"), {
+// Konva needs the browser, so the planner is client-only.
+const Planner = dynamic(() => import("@/components/Planner"), {
   ssr: false,
+  loading: () => (
+    <div className="mx-auto w-full max-w-[1480px] px-3 py-4 sm:px-6">
+      <div className="h-14 animate-pulse rounded-xl bg-neutral-100" />
+      <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(320px,380px)_minmax(0,1fr)]">
+        <div className="h-96 animate-pulse rounded-xl bg-neutral-100" />
+        <div className="aspect-[5/3] animate-pulse rounded-xl bg-neutral-100" />
+      </div>
+    </div>
+  ),
 });
 
 export default function Home() {
   return (
     <>
       <Header />
-      <div className="flex flex-col p-4">
-        <Suspense fallback={<div>Loading simulator...</div>}>
-          <WifiSimulator />
-        </Suspense>
+      <div className="flex-1">
+        <Planner />
       </div>
       <Footer />
     </>
