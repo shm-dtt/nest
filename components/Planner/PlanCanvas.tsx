@@ -3,9 +3,20 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Stage, Layer, Line, Circle, Arc, Group, Image as KonvaImage, Label, Tag, Text, Rect } from "react-konva";
 import type Konva from "konva";
-import type { BackgroundImage, NetworkDevice, Position, Step, Wall, WallMaterial, WallTool } from "@/types";
+import type {
+  BackgroundImage,
+  NetworkDevice,
+  Position,
+  ScaleReference,
+  Segment,
+  Step,
+  Wall,
+  WallMaterial,
+  WallTool,
+} from "@/types";
 import type { DeviceStatus } from "@/lib/signal";
-import { snapAngle, snapToEndpoint, uid, wallLength } from "@/lib/geometry";
+import { snapAngle, snapToEndpoint, snapToWall, uid, wallLength } from "@/lib/geometry";
+import { formatLength, type LengthUnit } from "@/lib/units";
 import { signalLevel, WALL_MATERIALS, WALL_STROKE, WORLD } from "@/utils/constants";
 import { useElementWidth } from "@/hooks/useElementWidth";
 import { SignalIcon } from "./SignalIcon";
@@ -25,6 +36,14 @@ interface PlanCanvasProps {
   selectedWallId: string | null;
   placingExtender: boolean;
   metersPerUnit: number;
+  unit: LengthUnit;
+  /** Scale reference to show (plan step). */
+  scaleRef: ScaleReference | null;
+  /** Measure mode: the user is marking A → B to set the scale. */
+  measuring: boolean;
+  measureLine: Segment | null;
+  measureMeters: number | null;
+  onMeasureLine: (line: Segment) => void;
   readSignal: (p: Position) => number | null;
   onAddWall: (wall: Wall) => void;
   onSelectWall: (id: string | null) => void;
@@ -59,6 +78,12 @@ export default function PlanCanvas(props: PlanCanvasProps) {
     selectedWallId,
     placingExtender,
     metersPerUnit,
+    unit,
+    scaleRef,
+    measuring,
+    measureLine,
+    measureMeters,
+    onMeasureLine,
     readSignal,
     onAddWall,
     onSelectWall,
@@ -83,8 +108,16 @@ export default function PlanCanvas(props: PlanCanvasProps) {
   const [draggingDevice, setDraggingDevice] = useState(false);
   const erasingRef = useRef(false);
 
-  const drawing = step === "walls" && tool === "draw";
-  const wallsInteractive = step === "walls" && tool !== "draw";
+  // Measure mode: "drag" = pointer is down after placing A; "awaitB" = A placed by a click, waiting for B.
+  const [measurePhase, setMeasurePhase] = useState<"drag" | "awaitB" | null>(null);
+  const [wasMeasuring, setWasMeasuring] = useState(measuring);
+  if (wasMeasuring !== measuring) {
+    setWasMeasuring(measuring);
+    setMeasurePhase(null);
+  }
+
+  const drawing = step === "walls" && tool === "draw" && !measuring;
+  const wallsInteractive = step === "walls" && tool !== "draw" && !measuring;
 
   const setDraftBoth = (d: Draft | null) => {
     draftRef.current = d;
@@ -108,6 +141,14 @@ export default function PlanCanvas(props: PlanCanvasProps) {
     };
   }, [draft !== null, material, onAddWall]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A press-drag-release places both points; a click without dragging waits for a second click.
+  useEffect(() => {
+    if (measurePhase !== "drag") return;
+    const up = () => setMeasurePhase(measureLine && wallLength(measureLine) >= 10 ? null : "awaitB");
+    window.addEventListener("pointerup", up);
+    return () => window.removeEventListener("pointerup", up);
+  }, [measurePhase, measureLine]);
+
   useEffect(() => {
     const stop = () => (erasingRef.current = false);
     window.addEventListener("pointerup", stop);
@@ -126,9 +167,33 @@ export default function PlanCanvas(props: PlanCanvasProps) {
     return { p: from ? snapAngle(from, p) : p, snapped: null };
   };
 
+  /** Measuring snaps to wall corners, then to wall lines (along the A→B direction). */
+  const snapMeasure = (p: Position, from?: Position, free = false): { p: Position; snapped: Position | null } => {
+    if (!snapping || free) return { p, snapped: null };
+    const radius = SNAP_RADIUS / Math.min(1, scale || 1);
+    const end = snapToEndpoint(p, walls, radius);
+    if (end) return { p: end, snapped: end };
+    const q = from ? snapAngle(from, p) : p;
+    const onWall = snapToWall(q, walls, radius, from);
+    return onWall ? { p: onWall, snapped: onWall } : { p: q, snapped: null };
+  };
+
   const handlePointerDown = (e: Konva.KonvaEventObject<PointerEvent>) => {
     const p = pointer(e);
     if (!p) return;
+    if (measuring) {
+      if (e.target.hasName("measure-handle")) return;
+      if (measurePhase === "awaitB" && measureLine) {
+        const b = snapMeasure(p, { x: measureLine.x1, y: measureLine.y1 }, e.evt.shiftKey).p;
+        onMeasureLine({ ...measureLine, x2: b.x, y2: b.y });
+        setMeasurePhase(null);
+      } else {
+        const a = snapMeasure(p, undefined, e.evt.shiftKey).p;
+        onMeasureLine({ x1: a.x, y1: a.y, x2: a.x, y2: a.y });
+        setMeasurePhase("drag");
+      }
+      return;
+    }
     if (drawing) {
       const start = snapPoint(p, undefined, e.evt.shiftKey).p;
       setDraftBoth({ x1: start.x, y1: start.y, x2: start.x, y2: start.y });
@@ -143,6 +208,13 @@ export default function PlanCanvas(props: PlanCanvasProps) {
     const p = pointer(e);
     if (!p) return;
     setCursor(p);
+    if (measuring) {
+      const from = measurePhase && measureLine ? { x: measureLine.x1, y: measureLine.y1 } : undefined;
+      const { p: q, snapped } = snapMeasure(p, from, e.evt.shiftKey);
+      setSnapTarget(snapped);
+      if (from && measureLine) onMeasureLine({ ...measureLine, x2: q.x, y2: q.y });
+      return;
+    }
     if (drawing) {
       const d = draftRef.current;
       const { p: q, snapped } = snapPoint(p, d ? { x: d.x1, y: d.y1 } : undefined, e.evt.shiftKey);
@@ -161,9 +233,11 @@ export default function PlanCanvas(props: PlanCanvasProps) {
   const statusOf = (id: string) => deviceStatus.find((s) => s.id === id);
 
   const hoverSignal =
-    step === "wifi" && cursor && !draggingDevice && !placingExtender ? readSignal(cursor) : null;
+    step === "wifi" && cursor && !draggingDevice && !placingExtender && !measuring ? readSignal(cursor) : null;
 
-  const cssCursor = draggingDevice
+  const cssCursor = measuring
+    ? "crosshair"
+    : draggingDevice
     ? "grabbing"
     : hoverDevice && step === "wifi"
       ? "grab"
@@ -190,7 +264,7 @@ export default function PlanCanvas(props: PlanCanvasProps) {
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerLeave={handlePointerLeave}
-          style={{ touchAction: drawing || placingExtender ? "none" : "pan-y" }}
+          style={{ touchAction: drawing || placingExtender || measuring ? "none" : "pan-y" }}
         >
           <Layer listening={false}>
             <Rect x={0} y={0} width={WORLD.width} height={WORLD.height} fill="#fbfbfa" />
@@ -270,7 +344,7 @@ export default function PlanCanvas(props: PlanCanvasProps) {
                   >
                     <Tag fill="#111827" cornerRadius={4} pointerDirection="down" pointerWidth={8} pointerHeight={5} />
                     <Text
-                      text={`${(wallLength(draft) * metersPerUnit).toFixed(1)} m`}
+                      text={formatLength(wallLength(draft) * metersPerUnit, unit)}
                       fill="#fff"
                       fontSize={11}
                       padding={4}
@@ -279,7 +353,7 @@ export default function PlanCanvas(props: PlanCanvasProps) {
                 )}
               </>
             )}
-            {drawing && snapTarget && (
+            {(drawing || measuring) && snapTarget && (
               <Circle
                 x={snapTarget.x}
                 y={snapTarget.y}
@@ -292,7 +366,7 @@ export default function PlanCanvas(props: PlanCanvasProps) {
           </Layer>
 
           {step === "wifi" && (
-            <Layer>
+            <Layer listening={!measuring}>
               {router &&
                 devices
                   .filter((d) => d.type === "extender")
@@ -372,6 +446,30 @@ export default function PlanCanvas(props: PlanCanvasProps) {
               })}
             </Layer>
           )}
+
+          {measuring && measureLine && (
+            <Layer>
+              <Ruler
+                line={measureLine}
+                label={measureMeters !== null && wallLength(measureLine) >= 10 ? formatLength(measureMeters, unit) : null}
+                handleScale={handleScale}
+                editable={measurePhase === null}
+                onChange={(line, end) => {
+                  const other = end === "a" ? { x: line.x2, y: line.y2 } : { x: line.x1, y: line.y1 };
+                  const moved = end === "a" ? { x: line.x1, y: line.y1 } : { x: line.x2, y: line.y2 };
+                  const q = snapMeasure(clampToWorld(moved), other).p;
+                  const next = end === "a" ? { ...line, x1: q.x, y1: q.y } : { ...line, x2: q.x, y2: q.y };
+                  onMeasureLine(next);
+                  return q;
+                }}
+              />
+            </Layer>
+          )}
+          {!measuring && step === "plan" && scaleRef && (
+            <Layer listening={false} opacity={0.8}>
+              <Ruler line={scaleRef} label={formatLength(scaleRef.meters, unit)} handleScale={handleScale} editable={false} />
+            </Layer>
+          )}
         </Stage>
       )}
 
@@ -381,6 +479,98 @@ export default function PlanCanvas(props: PlanCanvasProps) {
 
       {overlay}
     </div>
+  );
+}
+
+const RULER_COLOR = "#7c3aed";
+
+/** Dimension-line style A → B ruler with end ticks, lettered handles and a distance label. */
+function Ruler({
+  line,
+  label,
+  handleScale,
+  editable,
+  onChange,
+}: {
+  line: Segment;
+  label: string | null;
+  handleScale: number;
+  editable: boolean;
+  onChange?: (line: Segment, end: "a" | "b") => Position;
+}) {
+  const len = wallLength(line);
+  const nx = len ? -(line.y2 - line.y1) / len : 0;
+  const ny = len ? (line.x2 - line.x1) / len : 1;
+  const tick = 9 * handleScale;
+  const tickAt = (x: number, y: number) => [x - nx * tick, y - ny * tick, x + nx * tick, y + ny * tick];
+  const ends = [
+    { key: "a" as const, x: line.x1, y: line.y1, letter: "A" },
+    { key: "b" as const, x: line.x2, y: line.y2, letter: "B" },
+  ];
+  return (
+    <>
+      <Line points={[line.x1, line.y1, line.x2, line.y2]} stroke="#fff" strokeWidth={5 * handleScale} lineCap="round" listening={false} />
+      <Line
+        points={[line.x1, line.y1, line.x2, line.y2]}
+        stroke={RULER_COLOR}
+        strokeWidth={2 * handleScale}
+        dash={[8 * handleScale, 5 * handleScale]}
+        listening={false}
+      />
+      {len >= 4 && (
+        <>
+          <Line points={tickAt(line.x1, line.y1)} stroke={RULER_COLOR} strokeWidth={2 * handleScale} listening={false} />
+          <Line points={tickAt(line.x2, line.y2)} stroke={RULER_COLOR} strokeWidth={2 * handleScale} listening={false} />
+        </>
+      )}
+      {label && len >= 10 && (
+        <Label x={(line.x1 + line.x2) / 2} y={(line.y1 + line.y2) / 2 - 10 * handleScale} scaleX={handleScale} scaleY={handleScale} listening={false}>
+          <Tag fill={RULER_COLOR} cornerRadius={4} pointerDirection="down" pointerWidth={8} pointerHeight={5} />
+          <Text text={label} fill="#fff" fontSize={12} fontStyle="600" padding={4} />
+        </Label>
+      )}
+      {ends.map((end) => (
+        <Group
+          key={end.key}
+          x={end.x}
+          y={end.y}
+          draggable={editable}
+          listening={editable}
+          onDragMove={(e) => {
+            if (!onChange) return;
+            const moved = { ...line };
+            if (end.key === "a") Object.assign(moved, { x1: e.target.x(), y1: e.target.y() });
+            else Object.assign(moved, { x2: e.target.x(), y2: e.target.y() });
+            e.target.position(onChange(moved, end.key));
+          }}
+        >
+          <Group scaleX={handleScale} scaleY={handleScale}>
+            <Circle
+              name="measure-handle"
+              radius={8}
+              fill="#fff"
+              stroke={RULER_COLOR}
+              strokeWidth={2}
+              hitStrokeWidth={22}
+              shadowColor="#000"
+              shadowOpacity={0.2}
+              shadowBlur={4}
+            />
+            <Text
+              text={end.letter}
+              x={-8}
+              y={-5.5}
+              width={16}
+              align="center"
+              fontSize={11}
+              fontStyle="700"
+              fill={RULER_COLOR}
+              listening={false}
+            />
+          </Group>
+        </Group>
+      ))}
+    </>
   );
 }
 

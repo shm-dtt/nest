@@ -1,12 +1,10 @@
 export type DeviceType = "router" | "extender";
 
-export type WallMaterial =
-  | "drywall"
-  | "wood"
-  | "glass"
-  | "brick"
-  | "concrete"
-  | "metal";
+/**
+ * Wall types are whole walls as built, not raw materials: "brick" means a
+ * plastered brick/block wall, because a wall's Wi-Fi loss is the sum of its layers.
+ */
+export type WallMaterial = "brick" | "drywall" | "wood" | "glass" | "metal";
 
 export type WifiBand = "2.4" | "5";
 
@@ -37,10 +35,26 @@ export interface Wall {
   material: WallMaterial;
 }
 
+/** A straight line between two points, in world (canvas) units. */
+export interface Segment {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+/**
+ * The user's scale reference: two points A → B on the plan and the real
+ * distance between them. Everything metric is derived from this.
+ */
+export interface ScaleReference extends Segment {
+  meters: number;
+}
+
+/** What the signal engine needs: the walls plus how many meters one canvas unit is. */
 export interface FloorPlan {
   walls: Wall[];
-  /** Real-world width (meters) of the bounding box of all walls. Used to convert canvas units to meters. */
-  widthMeters: number;
+  metersPerUnit: number;
 }
 
 /** Placement + appearance of the uploaded floor plan image, in world (canvas) units. */

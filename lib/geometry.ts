@@ -1,4 +1,5 @@
-import type { Position, Wall, WallMaterial } from "@/types";
+import type { Position, ScaleReference, Segment, Wall, WallMaterial } from "@/types";
+import { DEFAULT_PLAN_WIDTH_METERS, WORLD } from "@/utils/constants";
 
 export const uid = (prefix: string) =>
   `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -46,6 +47,61 @@ export function snapToEndpoint(p: Position, walls: Wall[], radius: number): Posi
   return best;
 }
 
+/**
+ * Snap p onto the nearest wall line within `radius`. If `from` is given, slide
+ * along the direction from→p (so a measurement keeps its angle and stops
+ * exactly where it hits the wall); otherwise drop perpendicular onto the wall.
+ */
+export function snapToWall(p: Position, walls: Wall[], radius: number, from?: Position): Position | null {
+  let best: Position | null = null;
+  let bestD = radius;
+  for (const w of walls) {
+    if (distanceToSegment(p, w) > radius) continue;
+    const wx = w.x2 - w.x1;
+    const wy = w.y2 - w.y1;
+    const len2 = wx * wx + wy * wy;
+    if (!len2) continue;
+    let q: Position | null = null;
+    if (from) {
+      const dx = p.x - from.x;
+      const dy = p.y - from.y;
+      const denom = dx * wy - dy * wx;
+      if (Math.abs(denom) > 1e-9) {
+        const t = ((w.x1 - from.x) * wy - (w.y1 - from.y) * wx) / denom;
+        const u = ((w.x1 - from.x) * dy - (w.y1 - from.y) * dx) / denom;
+        if (u >= 0 && u <= 1 && t > 0) q = { x: from.x + t * dx, y: from.y + t * dy };
+      }
+    }
+    if (!q) {
+      const t = Math.max(0, Math.min(1, ((p.x - w.x1) * wx + (p.y - w.y1) * wy) / len2));
+      q = { x: w.x1 + t * wx, y: w.y1 + t * wy };
+    }
+    const d = Math.hypot(q.x - p.x, q.y - p.y);
+    if (d <= bestD) {
+      bestD = d;
+      best = q;
+    }
+  }
+  return best;
+}
+
+/** Meters per canvas unit from the user's A → B reference. */
+export function scaleFromReference(ref: ScaleReference): number {
+  return ref.meters / Math.max(1, wallLength(ref));
+}
+
+/** Fallback scale when none is set: assume the walls span a typical home width. */
+export function estimateMetersPerUnit(walls: Wall[]): number {
+  const b = wallsBounds(walls);
+  const widthUnits = b && b.maxX - b.minX > 60 ? b.maxX - b.minX : WORLD.width;
+  return DEFAULT_PLAN_WIDTH_METERS / widthUnits;
+}
+
+export function isSegment(v: unknown): v is Segment {
+  const o = v as Record<string, unknown>;
+  return !!o && ["x1", "y1", "x2", "y2"].every((k) => typeof o[k] === "number" && Number.isFinite(o[k]));
+}
+
 /** Snap the segment start→p to the nearest multiple of 45° when close to it. */
 export function snapAngle(start: Position, p: Position, toleranceDeg = 7): Position {
   const dx = p.x - start.x;
@@ -58,6 +114,9 @@ export function snapAngle(start: Position, p: Position, toleranceDeg = 7): Posit
   if (Math.abs(snapped - angle) > (toleranceDeg * Math.PI) / 180) return p;
   return { x: start.x + Math.cos(snapped) * len, y: start.y + Math.sin(snapped) * len };
 }
+
+/** Scale for the sample: the left bedroom is 4 m wide. */
+export const SAMPLE_SCALE: ScaleReference = { x1: 180, y1: 240, x2: 460, y2: 240, meters: 4 };
 
 /** A small two-bedroom apartment so people can try the app without a plan. */
 export function sampleLayout(): Wall[] {
@@ -81,9 +140,9 @@ export function sampleLayout(): Wall[] {
     [760, 310, 760, 360, "drywall"],
     [760, 360, 900, 360, "drywall"],
     [960, 360, 1020, 360, "drywall"],
-    // kitchen (concrete core)
-    [760, 440, 760, 600, "concrete"],
-    [760, 440, 820, 440, "concrete"],
+    // kitchen (brick)
+    [760, 440, 760, 600, "brick"],
+    [760, 440, 820, 440, "brick"],
     // balcony glass
     [560, 600, 700, 600, "glass"],
   ];

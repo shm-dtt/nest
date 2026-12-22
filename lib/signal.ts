@@ -41,12 +41,6 @@ export interface DeviceStatus {
   active: boolean;
 }
 
-export function metersPerUnit(plan: FloorPlan): number {
-  const b = wallsBounds(plan.walls);
-  const widthUnits = b && b.maxX - b.minX > 60 ? b.maxX - b.minX : WORLD.width;
-  return plan.widthMeters / widthUnits;
-}
-
 export function createContext(plan: FloorPlan, band: WifiBand): SignalContext {
   const walls = new Float64Array(plan.walls.length * 5);
   plan.walls.forEach((w, i) => {
@@ -56,7 +50,7 @@ export function createContext(plan: FloorPlan, band: WifiBand): SignalContext {
     walls[i * 5 + 3] = w.y2;
     walls[i * 5 + 4] = WALL_MATERIALS[w.material]?.loss[band] ?? 4;
   });
-  return { walls, wallCount: plan.walls.length, metersPerUnit: metersPerUnit(plan), band };
+  return { walls, wallCount: plan.walls.length, metersPerUnit: plan.metersPerUnit, band };
 }
 
 /** Total wall attenuation (dB) along the segment a→b. */
@@ -173,7 +167,7 @@ export function computeGrid(plan: FloorPlan, cell = 8): Grid {
   }
 
   // Close gaps up to ~1.8 m (doorways, wide windows) on each side of every wall.
-  const mpu = metersPerUnit(plan);
+  const mpu = plan.metersPerUnit;
   const radius = Math.max(1, Math.min(12, Math.round(0.9 / mpu / cell)));
 
   const blocked = new Uint8Array(n);
@@ -223,23 +217,31 @@ export function computeGrid(plan: FloorPlan, cell = 8): Grid {
   }
 
   // Undo the thickening on the outer side of exterior walls: grow "outside"
-  // back into blocked cells by `radius` steps.
-  let frontier: number[] = [];
-  for (let i = 0; i < n; i++) if (outside[i]) frontier.push(i);
-  for (let step = 0; step < radius; step++) {
-    const next: number[] = [];
-    for (const i of frontier) {
-      const x = i % cols;
-      const nbrs = [x > 0 ? i - 1 : -1, x < cols - 1 ? i + 1 : -1, i - cols, i + cols];
-      for (const j of nbrs) {
-        if (j >= 0 && j < n && !outside[j]) {
-          outside[j] = 1;
-          next.push(j);
-        }
+  // back by the same round radius (a square/diamond growth would leave a strip
+  // outside slanted walls counted as interior).
+  const grown = outside.slice();
+  for (let i = 0; i < n; i++) {
+    if (!outside[i]) continue;
+    const x = i % cols;
+    const y = (i - x) / cols;
+    // Only cells on the edge of the outside region can reach new cells.
+    const edge =
+      (x > 0 && !outside[i - 1]) ||
+      (x < cols - 1 && !outside[i + 1]) ||
+      (y > 0 && !outside[i - cols]) ||
+      (y < rows - 1 && !outside[i + cols]);
+    if (!edge) continue;
+    for (let dy = -radius; dy <= radius; dy++) {
+      const yy = y + dy;
+      if (yy < 0 || yy >= rows) continue;
+      for (let dx = -radius; dx <= radius; dx++) {
+        const xx = x + dx;
+        if (xx < 0 || xx >= cols || dx * dx + dy * dy > radius * radius) continue;
+        grown[yy * cols + xx] = 1;
       }
     }
-    frontier = next;
   }
+  outside.set(grown);
 
   let insideCount = 0;
   for (let i = 0; i < n; i++) {

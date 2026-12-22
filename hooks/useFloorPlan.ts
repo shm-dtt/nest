@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { FloorPlan, Wall, WallMaterial } from "@/types";
-import { DEFAULT_PLAN_WIDTH_METERS, STORAGE_KEYS, WALL_MATERIALS } from "@/utils/constants";
+import type { ScaleReference, Wall, WallMaterial } from "@/types";
+import { DEFAULT_PLAN_WIDTH_METERS, LEGACY_MATERIALS, STORAGE_KEYS, WALL_MATERIALS } from "@/utils/constants";
+import { isSegment, wallLength, wallsBounds } from "@/lib/geometry";
 
 const HISTORY_LIMIT = 100;
 
@@ -23,18 +24,40 @@ function isWall(w: unknown): w is Wall {
   );
 }
 
-/** Load the saved plan, migrating walls saved by v1 of the app if present. */
-function loadPlan(): FloorPlan {
-  const fallback: FloorPlan = { walls: [], widthMeters: DEFAULT_PLAN_WIDTH_METERS };
+/** Map wall types from earlier versions onto the current ones so saved walls aren't dropped. */
+function migrateMaterial(w: unknown): unknown {
+  const o = w as Record<string, unknown> | null;
+  if (o && typeof o.material === "string" && o.material in LEGACY_MATERIALS) {
+    return { ...o, material: LEGACY_MATERIALS[o.material] };
+  }
+  return w;
+}
+
+function isScale(v: unknown): v is ScaleReference {
+  const o = v as ScaleReference;
+  return isSegment(o) && typeof o.meters === "number" && o.meters > 0 && wallLength(o) >= 1;
+}
+
+interface SavedPlan {
+  walls: Wall[];
+  scale: ScaleReference | null;
+}
+
+/** Load the saved plan, migrating older saves (v1 walls, v2 "home width") if present. */
+function loadPlan(): SavedPlan {
+  const fallback: SavedPlan = { walls: [], scale: null };
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.plan);
     if (raw) {
       const p = JSON.parse(raw);
-      return {
-        walls: Array.isArray(p.walls) ? p.walls.filter(isWall) : [],
-        widthMeters:
-          typeof p.widthMeters === "number" && p.widthMeters > 0 ? p.widthMeters : DEFAULT_PLAN_WIDTH_METERS,
-      };
+      const walls: Wall[] = Array.isArray(p.walls) ? p.walls.map(migrateMaterial).filter(isWall) : [];
+      let scale = isScale(p.scale) ? p.scale : null;
+      // Early v2 stored a "home width" instead; keep it as a reference across the top of the walls.
+      const b = wallsBounds(walls);
+      if (!scale && b && typeof p.widthMeters === "number" && p.widthMeters > 0 && p.widthMeters !== DEFAULT_PLAN_WIDTH_METERS) {
+        scale = { x1: b.minX, y1: b.minY, x2: b.maxX, y2: b.minY, meters: p.widthMeters };
+      }
+      return { walls, scale };
     }
     const legacy = localStorage.getItem("floorPlan");
     if (legacy) {
@@ -48,6 +71,7 @@ function loadPlan(): FloorPlan {
           y2: Number(w.y2),
           material: (w.material as WallMaterial) ?? "drywall",
         }))
+        .map(migrateMaterial)
         .filter(isWall);
       return { ...fallback, walls };
     }
@@ -61,17 +85,17 @@ function loadPlan(): FloorPlan {
 export function useFloorPlan() {
   const [initial] = useState(loadPlan);
   const [history, setHistory] = useState<History>({ past: [], present: initial.walls, future: [] });
-  const [widthMeters, setWidthMeters] = useState(initial.widthMeters);
+  const [scale, setScale] = useState<ScaleReference | null>(initial.scale);
 
   const walls = history.present;
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEYS.plan, JSON.stringify({ walls, widthMeters }));
+      localStorage.setItem(STORAGE_KEYS.plan, JSON.stringify({ walls, scale }));
     } catch {
       /* ignore */
     }
-  }, [walls, widthMeters]);
+  }, [walls, scale]);
 
   /** Record a new state in history (undoable). */
   const commit = useCallback((next: Wall[] | ((prev: Wall[]) => Wall[])) => {
@@ -103,13 +127,13 @@ export function useFloorPlan() {
 
   return {
     walls,
-    widthMeters,
+    scale,
+    setScale,
     commit,
     replace,
     undo,
     redo,
     canUndo: history.past.length > 0,
     canRedo: history.future.length > 0,
-    setWidthMeters,
   };
 }

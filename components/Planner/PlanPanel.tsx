@@ -6,8 +6,8 @@ import type { DetectionOptions } from "@/lib/wallDetection";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Label } from "@/components/ui/label";
+import type { ReactNode } from "react";
 import { MaterialSelect } from "./MaterialPicker";
-import { HomeWidthInput } from "./HomeWidthInput";
 
 export interface DetectionState {
   status: "idle" | "running" | "done" | "error";
@@ -23,7 +23,8 @@ interface PlanPanelProps {
   options: DetectionOptions;
   thickMaterial: WallMaterial;
   thinMaterial: WallMaterial;
-  widthMeters: number;
+  /** The scale (A → B distance) card. */
+  scaleCard: ReactNode;
   onUpload: () => void;
   onSample: () => void;
   onBlank: () => void;
@@ -31,7 +32,6 @@ interface PlanPanelProps {
   onOptionsChange: (o: DetectionOptions) => void;
   onMaterialsChange: (thick: WallMaterial, thin: WallMaterial) => void;
   onRedetect: () => void;
-  onWidthChange: (m: number) => void;
 }
 
 export function PlanPanel(p: PlanPanelProps) {
@@ -63,7 +63,7 @@ export function PlanPanel(p: PlanPanelProps) {
           </Button>
         </div>
         <Tips />
-        {p.wallCount > 0 && <HomeWidthInput value={p.widthMeters} onChange={p.onWidthChange} />}
+        {p.wallCount > 0 && p.scaleCard}
       </div>
     );
   }
@@ -72,6 +72,8 @@ export function PlanPanel(p: PlanPanelProps) {
   return (
     <div className="space-y-5">
       <DetectionSummary detection={p.detection} />
+
+      {p.wallCount > 0 && p.scaleCard}
 
       <div className="space-y-4 rounded-lg border bg-neutral-50/60 p-3">
         <div className="flex items-center justify-between">
@@ -102,13 +104,19 @@ export function PlanPanel(p: PlanPanelProps) {
           value={p.options.detail}
           onChange={(v) => p.onOptionsChange({ ...p.options, detail: v })}
         />
-        <div className="grid grid-cols-2 gap-2">
-          <div className="space-y-1">
-            <Label className="text-xs text-neutral-600">Thick walls</Label>
+        <div className="space-y-2">
+          <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-2">
+            <Label className="flex-col items-start gap-0 text-xs leading-tight text-neutral-600">
+              Thick walls
+              <span className="block text-[10px] text-neutral-400">usually outer</span>
+            </Label>
             <MaterialSelect value={p.thickMaterial} onChange={(m) => p.onMaterialsChange(m, p.thinMaterial)} />
           </div>
-          <div className="space-y-1">
-            <Label className="text-xs text-neutral-600">Thin walls</Label>
+          <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-2">
+            <Label className="flex-col items-start gap-0 text-xs leading-tight text-neutral-600">
+              Thin walls
+              <span className="block text-[10px] text-neutral-400">usually inner</span>
+            </Label>
             <MaterialSelect value={p.thinMaterial} onChange={(m) => p.onMaterialsChange(p.thickMaterial, m)} />
           </div>
         </div>
@@ -120,8 +128,6 @@ export function PlanPanel(p: PlanPanelProps) {
           {running ? <Loader2 className="animate-spin" /> : <Sparkles />} Detect walls again
         </Button>
       </div>
-
-      <HomeWidthInput value={p.widthMeters} onChange={p.onWidthChange} />
 
       <div className="flex gap-2">
         <Button variant="outline" size="sm" className="flex-1" onClick={p.onUpload}>

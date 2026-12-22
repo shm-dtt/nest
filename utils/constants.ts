@@ -8,33 +8,62 @@ export const WORLD = { width: 1200, height: 720 } as const;
 
 export const WALL_STROKE = 6;
 
-/** Default real-world width of a home when the user hasn't calibrated it. */
+/** Assumed real-world width of a home when the user hasn't set a scale. */
 export const DEFAULT_PLAN_WIDTH_METERS = 14;
 
 /**
- * Typical single-wall attenuation in dB, per band. Values are rough averages
- * from published indoor-propagation measurements; real walls vary a lot.
+ * Wi-Fi loss (dB) for one wall crossed roughly head-on, per band.
+ *
+ * Each type is a complete wall as built. "Brick wall" is a typical ~10–12 cm
+ * brick or block wall with cement plaster on both faces (plaster adds ~3 dB
+ * over bare brick).
+ *
+ * Values sit between physics and field data:
+ *  - ITU-R P.2040-3 material parameters through a multilayer transmission
+ *    calculation (a floor: dry material, straight on): stud drywall ≈3/3,
+ *    plastered half brick ≈7/7.
+ *  - Measurements and planning guides: NIST IR 6055 (brick 6/15), Huawei WLAN
+ *    planning guide (12 cm brick 10/15, glass 4/7), OSTI industrial Wi-Fi
+ *    table (drywall 3–4/3–5, wood door 3–4/6–7, clear glass 2–3/6–8) and
+ *    common survey-tool defaults (drywall 3/4, wood 4/6, metal wall 25/30).
+ *
+ * Real walls vary by ±5 dB or more, so the map is a comparison, not a measurement.
  */
 export const WALL_MATERIALS: Record<
   WallMaterial,
-  { label: string; color: string; loss: Record<WifiBand, number> }
+  { label: string; description: string; color: string; loss: Record<WifiBand, number> }
 > = {
-  drywall: { label: "Drywall", color: "#94a3b8", loss: { "2.4": 3, "5": 4 } },
-  wood: { label: "Wood", color: "#b07b4a", loss: { "2.4": 4, "5": 6 } },
-  glass: { label: "Glass", color: "#5fb3e0", loss: { "2.4": 3, "5": 5 } },
-  brick: { label: "Brick", color: "#b4533e", loss: { "2.4": 8, "5": 12 } },
-  concrete: { label: "Concrete", color: "#475569", loss: { "2.4": 12, "5": 18 } },
-  metal: { label: "Metal", color: "#1e293b", loss: { "2.4": 20, "5": 28 } },
+  brick: {
+    label: "Brick wall",
+    description: "Brick or block with plaster, the usual wall in most homes",
+    color: "#b4533e",
+    loss: { "2.4": 9, "5": 13 },
+  },
+  drywall: { label: "Drywall", description: "Stud wall with plasterboard on both sides", color: "#94a3b8", loss: { "2.4": 3, "5": 4 } },
+  wood: { label: "Wood", description: "Wooden wall, panelling or a solid door", color: "#b07b4a", loss: { "2.4": 4, "5": 6 } },
+  glass: { label: "Glass", description: "Window or glass door", color: "#5fb3e0", loss: { "2.4": 3, "5": 6 } },
+  metal: { label: "Metal", description: "Metal door, lift shaft, large appliance or cabinet", color: "#1e293b", loss: { "2.4": 25, "5": 30 } },
 };
 
-export const MATERIAL_ORDER: WallMaterial[] = [
-  "drywall",
-  "wood",
-  "glass",
-  "brick",
-  "concrete",
-  "metal",
-];
+export const MATERIAL_ORDER: WallMaterial[] = ["brick", "drywall", "wood", "glass", "metal"];
+
+/** Wall types from earlier versions, mapped to the closest current one. */
+export const LEGACY_MATERIALS: Record<string, WallMaterial> = {
+  brick_half: "brick",
+  concrete: "brick",
+  mesh: "brick",
+  lath: "drywall",
+  glass_coated: "glass",
+};
+
+/**
+ * Typical inner wall for the visitor's region: stud drywall in North America,
+ * plastered brick/block almost everywhere else.
+ */
+export function defaultInteriorMaterial(): WallMaterial {
+  const lang = typeof navigator !== "undefined" ? navigator.language : "";
+  return /^en-(US|CA)$|^fr-CA$/i.test(lang) ? "drywall" : "brick";
+}
 
 /**
  * Log-distance path-loss model parameters.
@@ -74,4 +103,5 @@ export const STORAGE_KEYS = {
   devices: "nest:devices:v2",
   image: "nest:image:v2",
   band: "nest:band:v2",
+  unit: "nest:unit:v1",
 } as const;

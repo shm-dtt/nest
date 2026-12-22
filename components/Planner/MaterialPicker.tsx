@@ -15,16 +15,16 @@ function Swatch({ material }: { material: WallMaterial }) {
   );
 }
 
-/** Compact dropdown for picking a material. */
+/** Compact dropdown for picking a wall type. */
 export function MaterialSelect({ value, onChange }: { value: WallMaterial; onChange: (m: WallMaterial) => void }) {
   return (
     <Select value={value} onValueChange={(v) => onChange(v as WallMaterial)}>
-      <SelectTrigger size="sm" className="w-full bg-white text-xs">
+      <SelectTrigger size="sm" className="w-full min-w-0 bg-white text-xs">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
         {MATERIAL_ORDER.map((m) => (
-          <SelectItem key={m} value={m} className="text-xs">
+          <SelectItem key={m} value={m} className="text-xs" title={WALL_MATERIALS[m].description}>
             <Swatch material={m} /> {WALL_MATERIALS[m].label}
           </SelectItem>
         ))}
@@ -33,7 +33,7 @@ export function MaterialSelect({ value, onChange }: { value: WallMaterial; onCha
   );
 }
 
-/** Grid of material chips showing how much each one blocks Wi-Fi. */
+/** Wall-type chips showing how much each one blocks Wi-Fi, plus what the chosen one means. */
 export function MaterialGrid({
   value,
   onChange,
@@ -44,29 +44,36 @@ export function MaterialGrid({
   band: WifiBand;
 }) {
   return (
-    <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Wall material">
-      {MATERIAL_ORDER.map((m) => {
-        const active = m === value;
-        return (
-          <button
-            key={m}
-            type="button"
-            role="radio"
-            aria-checked={active}
-            onClick={() => onChange(m)}
-            className={cn(
-              "flex flex-col items-start gap-1 rounded-md border px-2 py-1.5 text-left transition",
-              active ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:bg-neutral-50"
-            )}
-          >
-            <span className="flex items-center gap-1.5 text-xs font-medium text-neutral-800">
-              <Swatch material={m} />
-              {WALL_MATERIALS[m].label}
-            </span>
-            <span className="text-[10px] tabular-nums text-neutral-500">−{WALL_MATERIALS[m].loss[band]} dB</span>
-          </button>
-        );
-      })}
+    <div className="space-y-2" role="radiogroup" aria-label="Wall type">
+      <div className="grid grid-cols-3 gap-1.5">
+        {MATERIAL_ORDER.map((m) => {
+          const active = m === value;
+          return (
+            <button
+              key={m}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              title={WALL_MATERIALS[m].description}
+              onClick={() => onChange(m)}
+              className={cn(
+                "flex min-w-0 flex-col items-start gap-0.5 rounded-md border px-2 py-1.5 text-left transition",
+                active ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:bg-neutral-50"
+              )}
+            >
+              <span className="flex w-full min-w-0 items-center gap-1.5 text-xs font-medium text-neutral-800">
+                <Swatch material={m} />
+                <span className="truncate">{WALL_MATERIALS[m].label}</span>
+              </span>
+              <span className="pl-[22px] text-[10px] tabular-nums text-neutral-500">−{WALL_MATERIALS[m].loss[band]} dB</span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="text-[11px] leading-snug text-neutral-500">
+        <span className="font-medium text-neutral-700">{WALL_MATERIALS[value].label}:</span>{" "}
+        {WALL_MATERIALS[value].description}. Loss shown for {band} GHz.
+      </p>
     </div>
   );
 }

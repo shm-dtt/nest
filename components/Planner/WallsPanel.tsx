@@ -9,6 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { WALL_MATERIALS } from "@/utils/constants";
 import { wallLength } from "@/lib/geometry";
+import { formatLength, type LengthUnit } from "@/lib/units";
 import { MaterialGrid } from "./MaterialPicker";
 
 const TOOLS: { id: WallTool; label: string; key: string; icon: typeof PenLine; help: string }[] = [
@@ -27,6 +28,7 @@ interface WallsPanelProps {
   onSnappingChange: (v: boolean) => void;
   selectedWall: Wall | null;
   metersPerUnit: number;
+  unit: LengthUnit;
   onDeleteSelected: () => void;
   onApplyMaterialToAll: () => void;
   wallCount: number;
@@ -80,7 +82,7 @@ export function WallsPanel(p: WallsPanelProps) {
               <p className="text-sm font-medium">Selected wall</p>
               <p className="text-xs text-neutral-600">
                 {WALL_MATERIALS[p.selectedWall.material].label} ·{" "}
-                {(wallLength(p.selectedWall) * p.metersPerUnit).toFixed(1)} m long
+                {formatLength(wallLength(p.selectedWall) * p.metersPerUnit, p.unit)} long
               </p>
             </div>
             <Button variant="outline" size="sm" className="text-red-700" onClick={p.onDeleteSelected}>
@@ -92,7 +94,7 @@ export function WallsPanel(p: WallsPanelProps) {
       ) : (
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <Label className="text-xs font-medium text-neutral-700">Material for new walls</Label>
+            <Label className="text-xs font-medium text-neutral-700">Wall type for new walls</Label>
             {p.wallCount > 0 && (
               <button type="button" onClick={p.onApplyMaterialToAll} className="text-xs text-primary hover:underline">
                 Apply to all walls

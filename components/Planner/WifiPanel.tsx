@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { signalLevel } from "@/utils/constants";
 import { CoverageCard } from "./CoverageCard";
 import { SignalIcon } from "./SignalIcon";
-import { HomeWidthInput } from "./HomeWidthInput";
+import type { ReactNode } from "react";
 
 export type OptimizeTarget = "router" | "extender";
 
@@ -24,8 +24,7 @@ interface WifiPanelProps {
   placingExtender: boolean;
   onTogglePlacing: () => void;
   onRemoveExtender: (id: string) => void;
-  widthMeters: number;
-  onWidthChange: (m: number) => void;
+  scaleCard: ReactNode;
 }
 
 export function WifiPanel(p: WifiPanelProps) {
@@ -150,13 +149,16 @@ export function WifiPanel(p: WifiPanelProps) {
         )}
       </div>
 
+      {p.scaleCard}
+
       <details className="group rounded-lg border p-3 text-sm">
-        <summary className="cursor-pointer select-none font-medium text-neutral-700">Settings & how it works</summary>
+        <summary className="cursor-pointer select-none font-medium text-neutral-700">How it works</summary>
         <div className="mt-3 space-y-4">
-          <HomeWidthInput value={p.widthMeters} onChange={p.onWidthChange} />
           <p className="text-xs leading-relaxed text-neutral-500">
-            Nest estimates signal with a standard indoor model: signal fades with distance and loses a few dB through
-            each wall depending on its material. Reflections, furniture, interference and your specific router
+            Nest estimates signal with a standard indoor model: signal fades with distance and loses some dB through
+            each wall it crosses. Wall losses are typical values for whole walls as built (brick or block includes
+            its plaster), drawn from ITU-R P.2040, NIST measurements and Wi-Fi planning guides. Real walls vary
+            by about ±5 dB with thickness, moisture and what&apos;s inside them. Reflections, furniture, interference and your specific router
             aren&apos;t modelled, so treat the map as a comparison between placements rather than an exact
             measurement.
           </p>

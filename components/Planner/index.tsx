@@ -6,17 +6,28 @@ import type {
   BackgroundImage,
   NetworkDevice,
   Position,
+  ScaleReference,
+  Segment,
   Step,
   Wall,
   WallMaterial,
   WallTool,
   WifiBand,
 } from "@/types";
-import { SIGNAL_LEVELS, STORAGE_KEYS, WORLD } from "@/utils/constants";
+import { defaultInteriorMaterial, SIGNAL_LEVELS, STORAGE_KEYS, WORLD } from "@/utils/constants";
 import { useFloorPlan } from "@/hooks/useFloorPlan";
 import { usePersistentState } from "@/hooks/usePersistentState";
 import { useHtmlImage } from "@/hooks/useHtmlImage";
-import { sampleLayout, uid, wallLength, wallsBounds } from "@/lib/geometry";
+import {
+  estimateMetersPerUnit,
+  SAMPLE_SCALE,
+  sampleLayout,
+  scaleFromReference,
+  uid,
+  wallLength,
+  wallsBounds,
+} from "@/lib/geometry";
+import { defaultLengthUnit, isLengthUnit, type LengthUnit } from "@/lib/units";
 import { prepareFloorPlanImage } from "@/lib/image";
 import { renderHeatmap } from "@/lib/heatmapImage";
 import { DEFAULT_DETECTION, detectWalls, type DetectionOptions } from "@/lib/wallDetection";
@@ -28,7 +39,6 @@ import {
   createContext,
   findBestSpot,
   isInside,
-  metersPerUnit,
   resolveSources,
 } from "@/lib/signal";
 import { Button } from "@/components/ui/button";
@@ -41,6 +51,7 @@ import { PlanPanel, type DetectionState } from "./PlanPanel";
 import { WallsPanel } from "./WallsPanel";
 import { WifiPanel, type OptimizeTarget } from "./WifiPanel";
 import { SignalIcon } from "./SignalIcon";
+import { ScaleCard } from "./ScaleCard";
 
 const center = (): NetworkDevice[] => [
   { id: "router", type: "router", x: WORLD.width / 2, y: WORLD.height / 2 },
@@ -58,7 +69,12 @@ const pct = (v: number) => `${Math.round(v * 100)}%`;
 
 export default function Planner() {
   const fp = useFloorPlan();
-  const plan = useMemo(() => ({ walls: fp.walls, widthMeters: fp.widthMeters }), [fp.walls, fp.widthMeters]);
+  // Meters per canvas unit: from the user's A → B reference, or a rough guess until they set one.
+  const mpu = fp.scale ? scaleFromReference(fp.scale) : estimateMetersPerUnit(fp.walls);
+  const plan = useMemo(() => ({ walls: fp.walls, metersPerUnit: mpu }), [fp.walls, mpu]);
+  const [unit, setUnit] = usePersistentState<LengthUnit>(STORAGE_KEYS.unit, defaultLengthUnit, isLengthUnit);
+  const [measure, setMeasure] = useState<{ line: Segment | null } | null>(null);
+  const [measureMeters, setMeasureMeters] = useState<number | null>(null);
 
   const [image, setImage] = usePersistentState<BackgroundImage | null>(STORAGE_KEYS.image, null, isImage);
   const imageElement = useHtmlImage(image?.src);
@@ -70,20 +86,21 @@ export default function Planner() {
 
   const [step, setStep] = useState<Step>(() => (fp.walls.length ? "wifi" : "plan"));
   const [tool, setTool] = useState<WallTool>("draw");
-  const [material, setMaterial] = useState<WallMaterial>("drywall");
+  const [material, setMaterial] = useState<WallMaterial>(defaultInteriorMaterial);
   const [snapping, setSnapping] = useState(true);
   const [selectedWallId, setSelectedWallId] = useState<string | null>(null);
 
   const [detectOptions, setDetectOptions] = useState<DetectionOptions>(DEFAULT_DETECTION);
   const [detection, setDetection] = useState<DetectionState>({ status: "idle", count: 0, ms: 0 });
   const [thickMaterial, setThickMaterial] = useState<WallMaterial>("brick");
-  const [thinMaterial, setThinMaterial] = useState<WallMaterial>("drywall");
+  const [thinMaterial, setThinMaterial] = useState<WallMaterial>(defaultInteriorMaterial);
 
   const [placingExtender, setPlacingExtender] = useState(false);
   const [optimizing, setOptimizing] = useState<{ target: OptimizeTarget; progress: number } | null>(null);
   const [lastResult, setLastResult] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const canvasSectionRef = useRef<HTMLElement>(null);
 
   /* ---------------------------------------------------------------- walls */
 
@@ -98,7 +115,44 @@ export default function Planner() {
   );
 
   const selectedWall = fp.walls.find((w) => w.id === selectedWallId) ?? null;
-  const mpu = metersPerUnit(plan);
+
+  /* ---------------------------------------------------------------- scale */
+
+  const startMeasure = () => {
+    setPlacingExtender(false);
+    setSelectedWallId(null);
+    setMeasure({ line: fp.scale ? { x1: fp.scale.x1, y1: fp.scale.y1, x2: fp.scale.x2, y2: fp.scale.y2 } : null });
+    setMeasureMeters(fp.scale?.meters ?? null);
+    // On phones the canvas sits above the panel; bring it into view to mark A and B.
+    canvasSectionRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  };
+  const cancelMeasure = () => {
+    setMeasure(null);
+    setMeasureMeters(null);
+  };
+  const applyScale = (meters: number) => {
+    if (!measure?.line) return;
+    const ref: ScaleReference = { ...measure.line, meters };
+    fp.setScale(ref);
+    cancelMeasure();
+  };
+  const bounds = wallsBounds(fp.walls);
+  const homeSize = bounds ? { width: bounds.maxX - bounds.minX, height: bounds.maxY - bounds.minY } : null;
+  const scaleCard = (
+    <ScaleCard
+      scale={fp.scale}
+      unit={unit}
+      onUnitChange={setUnit}
+      homeSize={homeSize}
+      metersPerUnit={mpu}
+      measuring={measure !== null}
+      line={measure?.line ?? null}
+      onStart={startMeasure}
+      onCancel={cancelMeasure}
+      onApply={applyScale}
+      onPreview={setMeasureMeters}
+    />
+  );
 
   /* ------------------------------------------------------------ detection */
 
@@ -151,6 +205,9 @@ export default function Planner() {
         const { image: placed, element } = await prepareFloorPlanImage(file);
         setImage(placed);
         setShowImage(true);
+        // A new image means a new layout and size: the old scale no longer applies.
+        fp.setScale(null);
+        setMeasure(null);
         setDevices([
           { id: "router", type: "router", x: placed.x + placed.width / 2, y: placed.y + placed.height / 2 },
         ]);
@@ -166,7 +223,7 @@ export default function Planner() {
         });
       }
     },
-    [detectOptions, runDetection, setDevices, setImage, thickMaterial, thinMaterial]
+    [detectOptions, fp, runDetection, setDevices, setImage, thickMaterial, thinMaterial]
   );
 
   const redetect = (opts = detectOptions, thick = thickMaterial, thin = thinMaterial, delay = 30) => {
@@ -258,10 +315,12 @@ export default function Planner() {
         return;
       }
       if (e.key === "Escape") {
+        setMeasure(null);
+        setMeasureMeters(null);
         setPlacingExtender(false);
         setSelectedWallId(null);
       }
-      if (step !== "walls" || mod) return;
+      if (step !== "walls" || mod || measure) return;
       if ((e.key === "Delete" || e.key === "Backspace") && selectedWallId) {
         e.preventDefault();
         commitWalls((ws) => ws.filter((w) => w.id !== selectedWallId));
@@ -274,7 +333,7 @@ export default function Planner() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [fp, step, selectedWallId, commitWalls]);
+  }, [fp, step, selectedWallId, commitWalls, measure]);
 
   /* ------------------------------------------------------------ navigation */
 
@@ -282,6 +341,7 @@ export default function Planner() {
   const goTo = (s: Step) => {
     if (!canEnter(s)) return;
     setPlacingExtender(false);
+    cancelMeasure();
     setStep(s);
     if (s === "wifi") {
       // Make sure the router sits on the plan.
@@ -300,7 +360,8 @@ export default function Planner() {
     setImage(null);
     lastChangeWasDetection.current = false;
     commitWalls(sampleLayout());
-    fp.setWidthMeters(12);
+    fp.setScale(SAMPLE_SCALE);
+    cancelMeasure();
     setDevices([{ id: "router", type: "router", x: 250, y: 180 }]);
     setDetection({ status: "idle", count: 0, ms: 0 });
     setLastResult(null);
@@ -339,7 +400,7 @@ export default function Planner() {
           <Stepper step={step} onChange={goTo} canEnter={canEnter} />
         </div>
 
-        <div className="grid gap-4 lg:grid-cols-[minmax(320px,380px)_minmax(0,1fr)]">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(320px,380px)_minmax(0,1fr)]">
           <aside className="order-2 flex flex-col rounded-xl border bg-white p-4 shadow-sm lg:order-1 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:self-start lg:overflow-y-auto">
             <div className="flex-1">
               {step === "plan" && (
@@ -350,7 +411,7 @@ export default function Planner() {
                   options={detectOptions}
                   thickMaterial={thickMaterial}
                   thinMaterial={thinMaterial}
-                  widthMeters={fp.widthMeters}
+                  scaleCard={scaleCard}
                   onUpload={() => fileInputRef.current?.click()}
                   onSample={loadSample}
                   onBlank={startBlank}
@@ -371,7 +432,6 @@ export default function Planner() {
                     lastChangeWasDetection.current = false;
                     redetect();
                   }}
-                  onWidthChange={fp.setWidthMeters}
                 />
               )}
               {step === "walls" && (
@@ -389,6 +449,7 @@ export default function Planner() {
                   onSnappingChange={setSnapping}
                   selectedWall={selectedWall}
                   metersPerUnit={mpu}
+                  unit={unit}
                   onDeleteSelected={() => {
                     commitWalls((ws) => ws.filter((w) => w.id !== selectedWallId));
                     setSelectedWallId(null);
@@ -418,8 +479,7 @@ export default function Planner() {
                   placingExtender={placingExtender}
                   onTogglePlacing={() => setPlacingExtender((v) => !v)}
                   onRemoveExtender={(id) => setDevices((ds) => ds.filter((d) => d.id !== id))}
-                  widthMeters={fp.widthMeters}
-                  onWidthChange={fp.setWidthMeters}
+                  scaleCard={scaleCard}
                 />
               )}
             </div>
@@ -448,6 +508,7 @@ export default function Planner() {
           </aside>
 
           <section
+            ref={canvasSectionRef}
             className="order-1 min-w-0 space-y-2 lg:order-2"
             onDragOver={(e) => {
               if (Array.from(e.dataTransfer.types).includes("Files")) {
@@ -460,7 +521,12 @@ export default function Planner() {
             }}
             onDrop={onDrop}
           >
-            <CanvasHint step={step} tool={tool} placing={placingExtender} />
+            <CanvasHint
+              step={step}
+              tool={tool}
+              placing={placingExtender}
+              measuring={measure ? (measure.line && wallLength(measure.line) >= 10 ? "adjust" : "place") : null}
+            />
 
             <PlanCanvas
               step={step}
@@ -477,6 +543,12 @@ export default function Planner() {
               selectedWallId={selectedWallId}
               placingExtender={placingExtender}
               metersPerUnit={mpu}
+              unit={unit}
+              scaleRef={fp.scale}
+              measuring={measure !== null}
+              measureLine={measure?.line ?? null}
+              measureMeters={measureMeters}
+              onMeasureLine={(line) => setMeasure({ line })}
               readSignal={readSignal}
               onAddWall={(w) => commitWalls((ws) => [...ws, w])}
               onSelectWall={setSelectedWallId}
@@ -527,7 +599,25 @@ export default function Planner() {
 
 /* ------------------------------------------------------------------------ */
 
-function CanvasHint({ step, tool, placing }: { step: Step; tool: WallTool; placing: boolean }) {
+function CanvasHint({
+  step,
+  tool,
+  placing,
+  measuring,
+}: {
+  step: Step;
+  tool: WallTool;
+  placing: boolean;
+  measuring: "place" | "adjust" | null;
+}) {
+  if (measuring)
+    return (
+      <p className="px-1 text-xs font-medium text-violet-700">
+        {measuring === "place"
+          ? "Click point A, then point B (or drag from A to B) · snaps to walls · Shift for free placement · Esc to cancel"
+          : "Drag A or B to fine-tune · click elsewhere to measure again · then enter the distance in the panel"}
+      </p>
+    );
   let text = "Drop a floor plan image onto the canvas, or paste one with ⌘/Ctrl + V.";
   if (step === "walls")
     text =
